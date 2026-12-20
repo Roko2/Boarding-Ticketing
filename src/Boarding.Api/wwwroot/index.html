@@ -3,21 +3,228 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Boarding | Starter</title>
+  <title>Boarding | Customer support</title>
   <style>
-    body { margin: 0; padding: 10vh 7vw; color: #172941; background: #f5f7fa; font: 1.05rem/1.6 system-ui, sans-serif; }
-    main { max-width: 39rem; margin: auto; border-top: 5px solid #1460a7; padding-top: 2rem; }
-    strong { color: #14588e; letter-spacing: .12em; font-size: .85rem; }
-    h1 { font-size: clamp(1.7rem, 5vw, 2.5rem); line-height: 1.15; margin: 1rem 0; }
-    code { overflow-wrap: anywhere; }
+    :root {
+      --text: #172941; --muted: #5b6b80; --accent: #1460a7; --line: #dde3ea; --bg: #f5f7fa;
+      --ok: #1d6b40; --ok-bg: #e3f4ea; --no: #a8261b; --no-bg: #fdecea;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 6vh 5vw; color: var(--text); background: var(--bg); font: 1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 56rem; margin: auto; border-top: 5px solid var(--accent); padding-top: 1.5rem; }
+    .eyebrow { color: #14588e; letter-spacing: .12em; font-size: .8rem; font-weight: 700; }
+    h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; margin: .5rem 0 .25rem; }
+    .intro { margin: 0 0 1.5rem; color: var(--muted); }
+    form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+    label { display: grid; gap: .25rem; font-size: .85rem; font-weight: 600; }
+    input, select, button { font: inherit; padding: .55rem .75rem; border: 1px solid #b8c3d1; border-radius: 6px; background: #fff; color: inherit; }
+    input { width: 16rem; max-width: 100%; }
+    button { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #fff; color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 3px solid #8fb8e6; outline-offset: 2px; }
+    .status { min-height: 1.5rem; margin: 1.25rem 0 .75rem; }
+    .status.error { color: var(--no); font-weight: 600; }
+    .table-wrap { overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    caption { text-align: left; padding: .75rem 1rem; font-weight: 700; }
+    th, td { padding: .6rem 1rem; text-align: left; border-top: 1px solid var(--line); white-space: nowrap; }
+    th { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    th button { padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+    th button:hover { color: var(--accent); }
+    td.reason { white-space: normal; }
+    .badge { display: inline-block; padding: .1rem .6rem; border-radius: 999px; font-size: .85rem; font-weight: 600; }
+    .allowed { color: var(--ok); background: var(--ok-bg); }
+    .declined { color: var(--no); background: var(--no-bg); }
+    .reason-code { color: var(--muted); font-size: .85rem; }
+    .pager { display: flex; gap: .75rem; align-items: center; justify-content: flex-end; margin-top: .75rem; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
-    <strong>BOARDING</strong>
+    <span class="eyebrow">BOARDING</span>
     <h1>Customer support</h1>
-    <p>The starter is serving this page. The ticket lookup is yours to build.</p>
-    <p>Replace <code>wwwroot/index.html</code> or use a separate web project. See the repository README for the existing API.</p>
+    <p class="intro">Look up a ticket's validation history: every tap, allowed or declined. Newest first; select the Time header to show the oldest first.</p>
+
+    <form id="lookup">
+      <label>Ticket code
+        <input id="code" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="e.g. J-01" autofocus>
+      </label>
+      <label>Per page
+        <select id="size">
+          <option>10</option>
+          <option>50</option>
+          <option>100</option>
+        </select>
+      </label>
+      <button type="submit">Search</button>
+    </form>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="results" hidden>
+      <div class="table-wrap">
+        <table>
+          <caption id="caption"></caption>
+          <thead>
+            <tr>
+              <th scope="col" id="time-header" aria-sort="descending">
+                <button type="button" id="order" title="Show oldest first"><span id="time-label">Time</span> <span id="order-arrow" aria-hidden="true">↓</span></button>
+              </th>
+              <th scope="col">Vehicle</th>
+              <th scope="col">Result</th>
+              <th scope="col">Reason</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <nav class="pager" aria-label="History pages">
+        <button type="button" class="secondary" id="previous">Previous</button>
+        <span id="page"></span>
+        <button type="button" class="secondary" id="next">Next</button>
+      </nav>
+    </section>
   </main>
+
+  <script>
+    const reasons = {
+      used: 'Single-use ticket already used',
+      expired: 'Ticket expired',
+      not_yet_valid: 'Pass not valid yet',
+      unknown: 'Unknown ticket code'
+    };
+
+    // The API stores and returns UTC; show each time in the viewer's own time zone.
+    const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+    const $ = (id) => document.getElementById(id);
+    const form = $('lookup'), codeInput = $('code'), sizeSelect = $('size'), status = $('status');
+    const results = $('results'), caption = $('caption'), rows = $('rows');
+    const pageLabel = $('page'), previousButton = $('previous'), nextButton = $('next');
+    const timeHeader = $('time-header'), orderButton = $('order'), orderArrow = $('order-arrow');
+
+    $('time-label').textContent = `Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+
+    let query = { code: '', page: 1, size: 10, order: 'desc' };
+    let latestRequest = 0; // a slow, older response must not overwrite a newer one
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const code = codeInput.value.trim();
+      if (!code) { return showError('Enter a ticket code.'); }
+      load({ code, page: 1, size: Number(sizeSelect.value), order: query.order });
+    });
+    sizeSelect.addEventListener('change', () => {
+      if (query.code) { load({ ...query, page: 1, size: Number(sizeSelect.value) }); }
+    });
+    previousButton.addEventListener('click', () => load({ ...query, page: query.page - 1 }));
+    nextButton.addEventListener('click', () => load({ ...query, page: query.page + 1 }));
+    // The API sorts before paging, so a new order starts again from page 1.
+    orderButton.addEventListener('click', () =>
+      load({ ...query, page: 1, order: query.order === 'desc' ? 'asc' : 'desc' }));
+
+    async function load(request) {
+      const id = ++latestRequest;
+      query = request;
+      showStatus('Loading…');
+      try {
+        const url = `/api/v1/validations/${encodeURIComponent(request.code)}?page=${request.page}&pageSize=${request.size}&order=${request.order}`;
+        const response = await fetch(url);
+        const body = await response.json().catch(() => null);
+        if (id !== latestRequest) { return; }
+        if (response.status === 400) { return showError(firstMessage(body) ?? 'Check the ticket code and try again.'); }
+        if (!response.ok) { return showError(`The service returned an error (HTTP ${response.status}). Try again later.`); }
+        render(request, body);
+      }
+      catch {
+        if (id === latestRequest) { showError('The service could not be reached. Check the connection and try again.'); }
+      }
+    }
+
+    function render({ code, page, size, order }, items) {
+      if (items.length === 0 && page === 1) {
+        results.hidden = true;
+        return showStatus(`No validation attempts for ${code}.`);
+      }
+      const newestFirst = order === 'desc';
+      const noMore = newestFirst ? 'No older attempts.' : 'No newer attempts.';
+      const first = (page - 1) * size + 1;
+      showStatus(items.length
+        ? `Showing attempts ${first}–${first + items.length - 1}, ${newestFirst ? 'newest' : 'oldest'} first.`
+        : noMore);
+      caption.textContent = `Validation history for ${code}`;
+      rows.replaceChildren(...(items.length ? items.map(row) : [messageRow(noMore)]));
+      timeHeader.setAttribute('aria-sort', newestFirst ? 'descending' : 'ascending');
+      orderArrow.textContent = newestFirst ? '↓' : '↑';
+      orderButton.title = newestFirst ? 'Show oldest first' : 'Show newest first';
+      pageLabel.textContent = `Page ${page}`;
+      previousButton.disabled = page === 1;
+      nextButton.disabled = items.length < size;
+      results.hidden = false;
+    }
+
+    // Every value from the API goes in as text, never as HTML: vehicle codes come from the readers.
+    function row(item) {
+      const time = document.createElement('time');
+      time.dateTime = item.atUtc;
+      time.textContent = timeFormat.format(new Date(item.atUtc));
+
+      const result = document.createElement('span');
+      result.className = `badge ${item.allowed ? 'allowed' : 'declined'}`;
+      result.textContent = item.allowed ? 'Allowed' : 'Declined';
+
+      const reason = document.createElement('td');
+      reason.className = 'reason';
+      if (!item.reason) {
+        reason.textContent = '—';
+      }
+      else if (reasons[item.reason]) {
+        const reasonCode = document.createElement('span');
+        reasonCode.className = 'reason-code';
+        reasonCode.textContent = ` (${item.reason})`;
+        reason.append(reasons[item.reason], reasonCode);
+      }
+      else {
+        reason.textContent = item.reason;
+      }
+
+      const tr = document.createElement('tr');
+      tr.append(cell(time), cell(item.vehicleCode), cell(result), reason);
+      return tr;
+    }
+
+    function cell(content) {
+      const td = document.createElement('td');
+      td.append(content);
+      return td;
+    }
+
+    function messageRow(text) {
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = text;
+      const tr = document.createElement('tr');
+      tr.append(td);
+      return tr;
+    }
+
+    // A 400 is problem details: { errors: { field: [messages] } }.
+    function firstMessage(problem) {
+      return problem?.errors ? Object.values(problem.errors).flat()[0] : undefined;
+    }
+
+    function showStatus(text) {
+      status.textContent = text;
+      status.classList.remove('error');
+    }
+
+    function showError(text) {
+      results.hidden = true;
+      status.textContent = text;
+      status.classList.add('error');
+    }
+  </script>
 </body>
 </html>

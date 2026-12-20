@@ -80,6 +80,17 @@ public sealed class ValidateTicketTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task HistoryIsOldestFirstWhenTimesAreEqual()
+    {
+        await Validate("J-01", "1");
+        await Validate("J-01", "2");
+        await Validate("J-01", "3");
+
+        Assert.Equal(new[] { "1", "2", "3" },
+            (await History("J-01", oldestFirst: true)).Select(x => x.VehicleCode));
+    }
+
+    [Fact]
     public async Task CodesIgnoreSurroundingSpacesAndCase()
     {
         Assert.Equal(new Decision(true, null), await Validate(" j-01 ", " 17 "));
@@ -139,6 +150,21 @@ public sealed class ValidateTicketTests : IAsyncLifetime
         Assert.Empty(await History("M-04", page: 3, pageSize: 10));
     }
 
+    [Fact]
+    public async Task HistoryIsPagedOldestFirst()
+    {
+        for (var ride = 1; ride <= 12; ride++) {
+            clock.Now = Start.AddMinutes(ride);
+            await Validate("M-04", $"{ride}");
+        }
+
+        Assert.Equal(new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" },
+            (await History("M-04", page: 1, pageSize: 10, oldestFirst: true)).Select(x => x.VehicleCode));
+        Assert.Equal(new[] { "11", "12" },
+            (await History("M-04", page: 2, pageSize: 10, oldestFirst: true)).Select(x => x.VehicleCode));
+        Assert.Empty(await History("M-04", page: 3, pageSize: 10, oldestFirst: true));
+    }
+
     private BoardingDbContext NewContext() =>
         new(new DbContextOptionsBuilder<BoardingDbContext>().UseSqlite(connection).Options);
 
@@ -150,8 +176,9 @@ public sealed class ValidateTicketTests : IAsyncLifetime
             .Handle(new(ticketCode, vehicleCode), default);
     }
 
-    private Task<IReadOnlyList<HistoryItem>> History(string ticketCode, int page = 1, int pageSize = 10) =>
-        new GetHistoryQueryHandler(context).Handle(new(ticketCode, page, pageSize), default);
+    private Task<IReadOnlyList<HistoryItem>> History(string ticketCode, int page = 1, int pageSize = 10,
+        bool oldestFirst = false) =>
+        new GetHistoryQueryHandler(context).Handle(new(ticketCode, page, pageSize, oldestFirst), default);
 
     public async Task DisposeAsync()
     {
