@@ -125,6 +125,20 @@ public sealed class ValidateTicketTests : IAsyncLifetime
         Assert.Equal(new Decision(true, null), await Validate("M-04"));
     }
 
+    [Fact]
+    public async Task HistoryIsPagedNewestFirst()
+    {
+        for (var ride = 1; ride <= 12; ride++) {
+            clock.Now = Start.AddMinutes(ride);
+            await Validate("M-04", $"{ride}");
+        }
+
+        Assert.Equal(new[] { "12", "11", "10", "9", "8", "7", "6", "5", "4", "3" },
+            (await History("M-04", page: 1, pageSize: 10)).Select(x => x.VehicleCode));
+        Assert.Equal(new[] { "2", "1" }, (await History("M-04", page: 2, pageSize: 10)).Select(x => x.VehicleCode));
+        Assert.Empty(await History("M-04", page: 3, pageSize: 10));
+    }
+
     private BoardingDbContext NewContext() =>
         new(new DbContextOptionsBuilder<BoardingDbContext>().UseSqlite(connection).Options);
 
@@ -136,8 +150,8 @@ public sealed class ValidateTicketTests : IAsyncLifetime
             .Handle(new(ticketCode, vehicleCode), default);
     }
 
-    private Task<IReadOnlyList<HistoryItem>> History(string ticketCode) =>
-        new GetHistoryQueryHandler(context).Handle(new(ticketCode), default);
+    private Task<IReadOnlyList<HistoryItem>> History(string ticketCode, int page = 1, int pageSize = 10) =>
+        new GetHistoryQueryHandler(context).Handle(new(ticketCode, page, pageSize), default);
 
     public async Task DisposeAsync()
     {
