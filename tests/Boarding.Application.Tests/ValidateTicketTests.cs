@@ -10,6 +10,7 @@ namespace Boarding.Application.Tests;
 public sealed class ValidateTicketTests : IAsyncLifetime
 {
     private static readonly DateTime Start = new(2026, 4, 12, 6, 0, 0, DateTimeKind.Utc);
+    private static readonly TimeZoneInfo Zagreb = TimeZoneInfo.FindSystemTimeZoneById("Europe/Zagreb");
 
     private readonly SqliteConnection connection = new("Data Source=:memory:");
     private readonly TestClock clock = new() { Now = Start };
@@ -95,7 +96,8 @@ public sealed class ValidateTicketTests : IAsyncLifetime
         await secondContext.Tickets.FindAsync("J-01");
 
         var first = await Validate("J-01", "17");
-        var second = await new ValidateTicketCommandHandler(secondContext, clock).Handle(new("J-01", "18"), default);
+        var second = await new ValidateTicketCommandHandler(secondContext, clock, Zagreb)
+            .Handle(new("J-01", "18"), default);
 
         Assert.Equal(new Decision(true, null), first);
         Assert.Equal(new Decision(false, "used"), second);
@@ -105,11 +107,34 @@ public sealed class ValidateTicketTests : IAsyncLifetime
         }, await History("J-01"));
     }
 
+    [Fact]
+    public async Task TimedTicketKeepsItsFirstUseBetweenRequests()
+    {
+        Assert.Equal(new Decision(true, null), await Validate("V-01"));
+        clock.Now = Start.AddMinutes(89);
+        Assert.Equal(new Decision(true, null), await Validate("V-01"));
+        clock.Now = Start.AddMinutes(90);
+        Assert.Equal(new Decision(false, "expired"), await Validate("V-01"));
+    }
+
+    [Fact]
+    public async Task MonthlyPassAllowsRepeatedRides()
+    {
+        Assert.Equal(new Decision(true, null), await Validate("M-04"));
+        clock.Now = Start.AddHours(2);
+        Assert.Equal(new Decision(true, null), await Validate("M-04"));
+    }
+
     private BoardingDbContext NewContext() =>
         new(new DbContextOptionsBuilder<BoardingDbContext>().UseSqlite(connection).Options);
 
-    private Task<Decision> Validate(string ticketCode, string vehicleCode = "17") =>
-        new ValidateTicketCommandHandler(context, clock).Handle(new(ticketCode, vehicleCode), default);
+    // Each validation gets its own context, like one HTTP request, so state must come from the database.
+    private async Task<Decision> Validate(string ticketCode, string vehicleCode = "17")
+    {
+        await using var requestContext = NewContext();
+        return await new ValidateTicketCommandHandler(requestContext, clock, Zagreb)
+            .Handle(new(ticketCode, vehicleCode), default);
+    }
 
     private Task<IReadOnlyList<HistoryItem>> History(string ticketCode) =>
         new GetHistoryQueryHandler(context).Handle(new(ticketCode), default);

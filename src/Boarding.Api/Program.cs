@@ -13,6 +13,10 @@ builder.Services.AddScoped<ValidateTicketCommandHandler>();
 builder.Services.AddScoped<GetHistoryQueryHandler>();
 builder.Services.AddSingleton<TimeProvider>(builder.Configuration["Demo:ClockFile"] is { Length: > 0 } path
     ? new DemoTimeProvider(path) : TimeProvider.System);
+// The operator's time zone decides calendar months for monthly passes. An unknown id stops startup.
+var timeZoneId = builder.Configuration["Operator:TimeZone"]
+    ?? throw new InvalidOperationException("Set Operator:TimeZone, for example Europe/Zagreb.");
+builder.Services.AddSingleton(TimeZoneInfo.FindSystemTimeZoneById(timeZoneId));
 builder.Services.AddControllers();
 
 var app = builder.Build();

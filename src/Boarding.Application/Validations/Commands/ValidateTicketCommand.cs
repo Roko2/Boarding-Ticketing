@@ -8,7 +8,8 @@ namespace Boarding.Application.Validations.Commands;
 public sealed record ValidateTicketCommand(string TicketCode, string VehicleCode);
 public sealed record Decision(bool Allowed, string? Reason);
 
-public sealed class ValidateTicketCommandHandler(IBoardingDbContext context, TimeProvider clock)
+public sealed class ValidateTicketCommandHandler(
+    IBoardingDbContext context, TimeProvider clock, TimeZoneInfo operatorTimeZone)
 {
     public async Task<Decision> Handle(ValidateTicketCommand command, CancellationToken cancellationToken)
     {
@@ -31,15 +32,16 @@ public sealed class ValidateTicketCommandHandler(IBoardingDbContext context, Tim
         CancellationToken cancellationToken)
     {
         var ticket = await context.Tickets.FindAsync([ticketCode], cancellationToken);
-        var reason = ticket is null ? "unknown" : ticket.Board(now);
+        var reason = ticket is null ? "unknown" : ticket.Board(now, operatorTimeZone);
+        bool allowed = reason is null;
         context.Attempts.Add(new Attempt {
             TicketCode = ticketCode,
             VehicleCode = vehicleCode,
             AtUtc = now,
-            Allowed = reason is null,
+            Allowed = allowed,
             Reason = reason
         });
         await context.SaveChangesAsync(cancellationToken);
-        return new(reason is null, reason);
+        return new(allowed, reason);
     }
 }
