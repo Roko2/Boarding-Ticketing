@@ -1,4 +1,5 @@
 using Boarding.Application.Interfaces;
+using Boarding.Core.Tickets;
 using Boarding.Core.Validations;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,19 +12,34 @@ public sealed class ValidateTicketCommandHandler(IBoardingDbContext context, Tim
 {
     public async Task<Decision> Handle(ValidateTicketCommand command, CancellationToken cancellationToken)
     {
-        var ticket = await context.Tickets.SingleOrDefaultAsync(x => x.Code == command.TicketCode, cancellationToken);
-        if (ticket is null) { return new(false, "unknown"); }
-        if (ticket.FirstUseUtc.HasValue) { return new(false, "used"); }
-
+        var ticketCode = Ticket.NormalizeCode(command.TicketCode);
+        var vehicleCode = command.VehicleCode.Trim();
         var now = clock.GetUtcNow().UtcDateTime;
-        ticket.FirstUseUtc = now;
+        try {
+            return await Decide(ticketCode, vehicleCode, now, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException) {
+            // Another reader used this ticket after we read it. Decide again on the saved state.
+            // One retry is enough: FirstUseUtc changes only once, so the second save can't conflict.
+            context.ChangeTracker.Clear();
+            return await Decide(ticketCode, vehicleCode, now, cancellationToken);
+        }
+    }
+
+    // Every attempt is recorded, allowed or declined, in the same save as the ticket's first use.
+    private async Task<Decision> Decide(string ticketCode, string vehicleCode, DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var ticket = await context.Tickets.FindAsync([ticketCode], cancellationToken);
+        var reason = ticket is null ? "unknown" : ticket.Board(now);
         context.Attempts.Add(new Attempt {
-            TicketCode = command.TicketCode,
-            VehicleCode = command.VehicleCode,
+            TicketCode = ticketCode,
+            VehicleCode = vehicleCode,
             AtUtc = now,
-            Allowed = true
+            Allowed = reason is null,
+            Reason = reason
         });
         await context.SaveChangesAsync(cancellationToken);
-        return new(true, null);
+        return new(reason is null, reason);
     }
 }

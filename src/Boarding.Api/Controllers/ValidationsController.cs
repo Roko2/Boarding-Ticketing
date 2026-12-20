@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Boarding.Api.Controllers;
 
-public sealed record PassRequest([Required] string TicketCode, [Required] string VehicleCode);
+public sealed record PassRequest(
+    [Required, StringLength(64)] string TicketCode,
+    [Required, StringLength(64)] string VehicleCode);
 
 [ApiController]
 [Route("api/v1/validations")]
@@ -17,6 +19,7 @@ public sealed class ValidationsController(ValidateTicketCommandHandler validate,
         validate.Handle(new(request.TicketCode, request.VehicleCode), cancellationToken);
 
     [HttpGet("{ticketCode}")]
-    public Task<IReadOnlyList<HistoryItem>> History(string ticketCode, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<HistoryItem>> History([StringLength(64)] string ticketCode,
+        CancellationToken cancellationToken) =>
         history.Handle(new(ticketCode), cancellationToken);
 }

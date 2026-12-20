@@ -13,6 +13,9 @@ public sealed class BoardingDbContext(DbContextOptions<BoardingDbContext> option
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Ticket>().HasKey(x => x.Code);
-        modelBuilder.Entity<Attempt>().HasIndex(x => x.AtUtc);
+        // Saving a ticket fails if another request changed FirstUseUtc after this one read it.
+        modelBuilder.Entity<Ticket>().Property(x => x.FirstUseUtc).IsConcurrencyToken();
+        // The history reads one ticket's attempts, newest first.
+        modelBuilder.Entity<Attempt>().HasIndex(x => new { x.TicketCode, x.AtUtc });
     }
 }

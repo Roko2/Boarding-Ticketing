@@ -9,47 +9,121 @@ namespace Boarding.Application.Tests;
 
 public sealed class ValidateTicketTests : IAsyncLifetime
 {
+    private static readonly DateTime Start = new(2026, 4, 12, 6, 0, 0, DateTimeKind.Utc);
+
     private readonly SqliteConnection connection = new("Data Source=:memory:");
+    private readonly TestClock clock = new() { Now = Start };
     private BoardingDbContext context = null!;
 
     public async Task InitializeAsync()
     {
         await connection.OpenAsync();
-        context = new(new DbContextOptionsBuilder<BoardingDbContext>().UseSqlite(connection).Options);
+        context = NewContext();
         await DemoData.InitializeAsync(context);
     }
 
     [Fact]
     public async Task FirstBoardingIsAllowed()
     {
-        var result = await Validate("J-01");
-        Assert.True(result.Allowed);
+        Assert.Equal(new Decision(true, null), await Validate("J-01"));
     }
 
     [Fact]
     public async Task SingleTicketCannotBeUsedTwice()
     {
         await Validate("J-01");
-        var second = await Validate("J-01");
-        Assert.False(second.Allowed);
-        Assert.Equal("used", second.Reason);
+        Assert.Equal(new Decision(false, "used"), await Validate("J-01"));
     }
 
     [Fact]
-    public async Task HistoryIsAvailableAfterSecondBoarding()
+    public async Task UnrecognisedCodeIsDeclinedAsUnknown()
     {
-        await Validate("J-01");
-        await Validate("J-01");
-        var items = await new GetHistoryQueryHandler(context).Handle(new("J-01"), default);
-        Assert.Contains(items, item => item.VehicleCode == "17");
+        Assert.Equal(new Decision(false, "unknown"), await Validate("X-99"));
     }
 
-    private Task<Decision> Validate(string code) =>
-        new ValidateTicketCommandHandler(context, TimeProvider.System).Handle(new(code, "17"), default);
+    [Fact]
+    public async Task EveryAttemptIsRecorded()
+    {
+        await Validate("J-01", "17");
+        clock.Now = Start.AddMinutes(1);
+        await Validate("J-01", "18");
+        await Validate("X-99", "19");
+
+        Assert.Equal(new[] {
+            new HistoryItem("18", Start.AddMinutes(1), false, "used"),
+            new HistoryItem("17", Start, true, null)
+        }, await History("J-01"));
+        Assert.Equal(new[] { new HistoryItem("19", Start.AddMinutes(1), false, "unknown") }, await History("X-99"));
+    }
+
+    [Fact]
+    public async Task HistoryIsNotHiddenByOtherTickets()
+    {
+        await Validate("J-01");
+        for (var number = 2; number <= 30; number++) {
+            clock.Now = Start.AddSeconds(number);
+            await Validate($"J-{number:00}");
+        }
+
+        Assert.Equal(new[] { new HistoryItem("17", Start, true, null) }, await History("J-01"));
+    }
+
+    [Fact]
+    public async Task HistoryIsNewestFirstWhenTimesAreEqual()
+    {
+        await Validate("J-01", "1");
+        await Validate("J-01", "2");
+        await Validate("J-01", "3");
+
+        Assert.Equal(new[] { "3", "2", "1" }, (await History("J-01")).Select(x => x.VehicleCode));
+    }
+
+    [Fact]
+    public async Task CodesIgnoreSurroundingSpacesAndCase()
+    {
+        Assert.Equal(new Decision(true, null), await Validate(" j-01 ", " 17 "));
+        Assert.Equal(new Decision(false, "used"), await Validate("J-01"));
+
+        Assert.Equal(new[] { "17", "17" }, (await History(" j-01")).Select(x => x.VehicleCode));
+    }
+
+    [Fact]
+    public async Task SingleTicketIsAllowedOnceWhenReadersRace()
+    {
+        // The second reader loaded the ticket before the first reader saved its boarding.
+        await using var secondContext = NewContext();
+        await secondContext.Tickets.FindAsync("J-01");
+
+        var first = await Validate("J-01", "17");
+        var second = await new ValidateTicketCommandHandler(secondContext, clock).Handle(new("J-01", "18"), default);
+
+        Assert.Equal(new Decision(true, null), first);
+        Assert.Equal(new Decision(false, "used"), second);
+        Assert.Equal(new[] {
+            new HistoryItem("18", Start, false, "used"),
+            new HistoryItem("17", Start, true, null)
+        }, await History("J-01"));
+    }
+
+    private BoardingDbContext NewContext() =>
+        new(new DbContextOptionsBuilder<BoardingDbContext>().UseSqlite(connection).Options);
+
+    private Task<Decision> Validate(string ticketCode, string vehicleCode = "17") =>
+        new ValidateTicketCommandHandler(context, clock).Handle(new(ticketCode, vehicleCode), default);
+
+    private Task<IReadOnlyList<HistoryItem>> History(string ticketCode) =>
+        new GetHistoryQueryHandler(context).Handle(new(ticketCode), default);
 
     public async Task DisposeAsync()
     {
         await context.DisposeAsync();
         await connection.DisposeAsync();
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTime Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => new(Now);
     }
 }

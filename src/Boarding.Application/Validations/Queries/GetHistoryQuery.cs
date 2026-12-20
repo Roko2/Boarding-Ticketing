@@ -1,4 +1,5 @@
 using Boarding.Application.Interfaces;
+using Boarding.Core.Tickets;
 using Microsoft.EntityFrameworkCore;
 
 namespace Boarding.Application.Validations.Queries;
@@ -10,10 +11,12 @@ public sealed class GetHistoryQueryHandler(IBoardingDbContext context)
 {
     public async Task<IReadOnlyList<HistoryItem>> Handle(GetHistoryQuery query, CancellationToken cancellationToken)
     {
-        var recent = await context.Attempts.AsNoTracking().OrderByDescending(x => x.AtUtc)
-            .Take(20).ToListAsync(cancellationToken);
-        return recent.Where(x => x.TicketCode == query.TicketCode)
+        var ticketCode = Ticket.NormalizeCode(query.TicketCode);
+        return await context.Attempts
+            .Where(x => x.TicketCode == ticketCode)
+            .OrderByDescending(x => x.AtUtc).ThenByDescending(x => x.Id)
             .Select(x => new HistoryItem(x.VehicleCode, DateTime.SpecifyKind(x.AtUtc, DateTimeKind.Utc),
-                x.Allowed, x.Reason)).ToList();
+                x.Allowed, x.Reason))
+            .ToListAsync(cancellationToken);
     }
 }
