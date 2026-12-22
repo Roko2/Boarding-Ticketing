@@ -18,6 +18,7 @@ var timeZoneId = builder.Configuration["Operator:TimeZone"]
     ?? throw new InvalidOperationException("Set Operator:TimeZone, for example Europe/Zagreb.");
 builder.Services.AddSingleton(TimeZoneInfo.FindSystemTimeZoneById(timeZoneId));
 builder.Services.AddControllers();
+builder.Services.AddOpenApi();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope()) {
@@ -26,6 +27,10 @@ await using (var scope = app.Services.CreateAsyncScope()) {
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapControllers();
+// /openapi/v1.json, and Swagger UI showing it at /swagger, in every environment:
+// the documented run starts as Production.
+app.MapOpenApi();
+app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Boarding API v1"));
 app.Run();
 
 public partial class Program { }

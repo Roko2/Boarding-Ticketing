@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Boarding.Infrastructure/Boarding.Infrastructure.csproj" />
   </ItemGroup>
 </Project>
